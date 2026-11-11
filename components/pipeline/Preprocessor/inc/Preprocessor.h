@@ -37,6 +37,12 @@ struct PreprocessorOptions {
     // soften fine printed strokes.
     float denoiseStrength = 5.0F;
 
+    // Background correction settings. Pixels close to the estimated local
+    // paper brightness are set to pure white; darker content is preserved.
+    bool normalizePaperBackground = true;
+    int paperBackgroundDetailScale = 24;
+    int paperForegroundThreshold = 35;
+
     // CLAHE settings used for local contrast normalization.
     double claheClipLimit = 2.0;
     cv::Size claheTileGrid = cv::Size(8, 8);
@@ -61,6 +67,7 @@ private:
     cv::Mat rectifyPage(const cv::Mat& input, PreprocessDiagnostics* diagnostics) const;
     cv::Mat deskew(const cv::Mat& input, double angle) const;
     cv::Mat denoise(const cv::Mat& input) const;
+    cv::Mat normalizePaperBackground(const cv::Mat& input) const;
     cv::Mat normalizeContrast(const cv::Mat& input) const;
 
     PreprocessorOptions options_;

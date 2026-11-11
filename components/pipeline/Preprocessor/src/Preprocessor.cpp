@@ -4,6 +4,7 @@
 #include <opencv2/photo.hpp>
 #include <opencv2/core/cuda.hpp>
 #include <opencv2/cudawarping.hpp>
+#include <opencv2/cudafilters.hpp>
 #include <opencv2/cudaimgproc.hpp>
 #include <opencv2/cudaarithm.hpp>
 #include <opencv2/photo/cuda.hpp>
@@ -69,6 +70,10 @@ Preprocessor::Preprocessor(PreprocessorOptions options) : options_(std::move(opt
     if (options_.denoiseStrength < 0.0F) {
         throw std::invalid_argument("denoiseStrength cannot be negative");
     }
+    if (options_.paperBackgroundDetailScale < 4 ||
+        options_.paperForegroundThreshold < 0 || options_.paperForegroundThreshold > 255) {
+        throw std::invalid_argument("Invalid paper background normalization settings");
+    }
     if (options_.claheClipLimit <= 0.0 || options_.claheTileGrid.width <= 0 ||
         options_.claheTileGrid.height <= 0) {
         throw std::invalid_argument("CLAHE clip limit and tile dimensions must be positive");
@@ -121,8 +126,14 @@ cv::Mat Preprocessor::process(const cv::Mat& input, PreprocessDiagnostics* diagn
     if (captureStageImages) {
         localDiagnostics.stages.push_back({"denoised", output.clone()});
     }
+    if (options_.normalizePaperBackground) {
+        output = normalizePaperBackground(output);
+    }
+    if (captureStageImages) {
+        localDiagnostics.stages.push_back({"paper_background_normalized", output.clone()});
+    }
     if (options_.normalizeContrast) {
-        output = normalizeContrast(output);
+        // output = normalizeContrast(output);
     }
     if (captureStageImages) {
         localDiagnostics.stages.push_back({"contrast_normalized", output.clone()});
@@ -366,6 +377,66 @@ cv::Mat Preprocessor::denoise(const cv::Mat& input) const {
     } else {
         cv::fastNlMeansDenoisingColored(input, output, options_.denoiseStrength,
                                         options_.denoiseStrength, 7, 21);
+    }
+    return output;
+}
+
+cv::Mat Preprocessor::normalizePaperBackground(const cv::Mat& input) const {
+    if (input.depth() != CV_8U) {
+        throw std::invalid_argument("Paper background normalization requires 8-bit input");
+    }
+
+    // Downsampling removes text and line details. Smooth and upsample that
+    // thumbnail to estimate the slowly varying local paper brightness.
+    const cv::Size thumbnailSize(
+        std::max(1, (input.cols + options_.paperBackgroundDetailScale - 1) /
+                       options_.paperBackgroundDetailScale),
+        std::max(1, (input.rows + options_.paperBackgroundDetailScale - 1) /
+                       options_.paperBackgroundDetailScale));
+    cv::Mat output;
+
+    if (cudaEnabled_) {
+        cv::cuda::GpuMat gpuInput, gpuGray, gpuSmall, gpuBlurred, gpuBackground;
+        cv::cuda::GpuMat gpuDifference, gpuMask, gpuOutput;
+        gpuInput.upload(input);
+        if (input.channels() == 1) {
+            gpuGray = gpuInput;
+        } else {
+            cv::cuda::cvtColor(gpuInput, gpuGray, cv::COLOR_BGR2GRAY);
+        }
+        cv::cuda::resize(gpuGray, gpuSmall, thumbnailSize, 0.0, 0.0, cv::INTER_AREA);
+        auto blur = cv::cuda::createGaussianFilter(
+            gpuSmall.type(), gpuSmall.type(), cv::Size(0, 0), 1.2);
+        blur->apply(gpuSmall, gpuBlurred);
+        cv::cuda::resize(gpuBlurred, gpuBackground, gpuGray.size(), 0.0, 0.0, cv::INTER_LINEAR);
+
+        // The local background estimate minus the pixel brightness measures
+        // how much darker a pixel is than nearby paper. Keep darker content;
+        // classify the rest as paper and assign exact white pixels.
+        cv::cuda::subtract(gpuBackground, gpuGray, gpuDifference);
+        cv::cuda::threshold(gpuDifference, gpuMask, options_.paperForegroundThreshold,
+                            255.0, cv::THRESH_BINARY_INV);
+        gpuOutput = gpuInput.clone();
+        gpuOutput.setTo(cv::Scalar::all(255), gpuMask);
+        gpuOutput.download(output);
+    } else {
+        cv::Mat gray;
+        if (input.channels() == 1) {
+            gray = input;
+        } else {
+            cv::cvtColor(input, gray, cv::COLOR_BGR2GRAY);
+        }
+        cv::Mat small;
+        cv::resize(gray, small, thumbnailSize, 0.0, 0.0, cv::INTER_AREA);
+        cv::GaussianBlur(small, small, cv::Size(0, 0), 1.2);
+        cv::Mat background;
+        cv::resize(small, background, gray.size(), 0.0, 0.0, cv::INTER_LINEAR);
+        cv::Mat difference;
+        cv::subtract(background, gray, difference);
+        cv::Mat backgroundMask;
+        cv::compare(difference, options_.paperForegroundThreshold, backgroundMask, cv::CMP_LE);
+        output = input.clone();
+        output.setTo(cv::Scalar::all(255), backgroundMask);
     }
     return output;
 }

@@ -11,6 +11,7 @@ find_package(OpenCV 4 REQUIRED COMPONENTS
     imgcodecs
     photo
     cudaarithm
+    cudafilters
     cudaimgproc
     cudawarping
 )
@@ -29,4 +30,4 @@ add_executable(exam_preprocess src/main.cpp)
 target_link_libraries(exam_preprocess PRIVATE exam_preprocessor)
 
 message(STATUS "OpenCV version: ${OpenCV_VERSION}")
-message(STATUS "OpenCV CUDA modules: ${OpenCV_cudaarithm_FOUND}; ${OpenCV_cudaimgproc_FOUND}; ${OpenCV_cudawarping_FOUND}")
+message(STATUS "OpenCV CUDA modules: ${OpenCV_cudaarithm_FOUND}; ${OpenCV_cudafilters_FOUND}; ${OpenCV_cudaimgproc_FOUND}; ${OpenCV_cudawarping_FOUND}")
