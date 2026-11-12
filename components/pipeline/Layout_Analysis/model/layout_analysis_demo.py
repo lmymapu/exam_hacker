@@ -15,15 +15,19 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_INPUT = HERE / "tests" / "exam_preprocessed.png"
+SCRIPT_DIR = Path(__file__).resolve().parent
+# Keep input and output paths rooted in Layout_Analysis whether this script is
+# stored there directly or in its model/ subdirectory.
+COMPONENT_DIR = SCRIPT_DIR.parent if SCRIPT_DIR.name == "model" else SCRIPT_DIR
+DEFAULT_INPUT = COMPONENT_DIR / "tests" / "exam_preprocessed.png"
 CONTAINER_INPUT = Path(
     "/workspace/proj/exam_hacker/components/pipeline/Layout_Analysis/tests/exam_preprocessed.png"
 )
 DEFAULT_CACHE = Path("/workspace/proj/AI_models/.paddleocr")
 DEFAULT_MODEL = "PP-DocLayout_plus-L"
-DEFAULT_OUTPUT = HERE / "build" / "layout_regions.json"
-DEFAULT_PREVIEW = HERE / "build" / "layout_regions.png"
+DEFAULT_THRESHOLD = 0.44
+DEFAULT_OUTPUT = COMPONENT_DIR / "build" / "layout_regions.json"
+DEFAULT_PREVIEW = COMPONENT_DIR / "build" / "layout_regions.png"
 
 
 def parse_args() -> argparse.Namespace:
@@ -37,6 +41,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="gpu:0", help="Paddle device (default: gpu:0)")
     parser.add_argument("--model", default=DEFAULT_MODEL,
                         help=f"layout model name (default: {DEFAULT_MODEL})")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
+                        help=f"minimum layout confidence (default: {DEFAULT_THRESHOLD})")
+    parser.add_argument("--merge-bboxes", choices=("small", "large", "union"),
+                        default="small",
+                        help="overlap handling: keep inner, outer, or all boxes (default: small)")
     parser.add_argument("--model-cache", type=Path, default=DEFAULT_CACHE,
                         help="PaddleX model cache (default: project AI_models cache)")
     return parser.parse_args()
@@ -123,6 +132,8 @@ def main() -> int:
     pipeline = LayoutDetection(
         model_name=args.model,
         device=args.device,
+        threshold=args.threshold,
+        layout_merge_bboxes_mode=args.merge_bboxes,
     )
     predictions = pipeline.predict(input=str(image_path))
     if not predictions:
