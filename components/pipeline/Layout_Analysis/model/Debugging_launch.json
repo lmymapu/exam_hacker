@@ -1,0 +1,26 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Layout Analysis: 6_denoised",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/components/pipeline/Layout_Analysis/model/layout_analysis_demo.py",
+      "python": "/.pyenv/exam-hacker/bin/python",
+      "cwd": "${workspaceFolder}/components/pipeline/Layout_Analysis/model",
+      "args": [
+        "--input",
+        "tests/6_denoised.png",
+        "--layout-confidence",
+        "0.3",
+        "--overlap-threshold",
+        "0.8"
+      ],
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "PADDLE_PDX_CACHE_HOME": "/workspace/proj/AI_models/.paddleocr"
+      }
+    }
+  ]
+}
