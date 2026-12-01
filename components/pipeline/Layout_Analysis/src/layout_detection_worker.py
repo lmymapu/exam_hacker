@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 
+## @brief parse_args Parses model and worker settings supplied by the C++ parent.
+## @return An argparse namespace containing model, device, threshold, merge, and cache values.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
@@ -27,6 +29,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+## @brief as_mapping Converts PaddleOCR result wrappers into mapping objects.
+## @param value Mapping, result wrapper, or JSON representation returned by PaddleOCR.
+## @return A mapping containing the prediction result.
+## @throws TypeError If the result cannot be converted to a mapping.
 def as_mapping(value: Any) -> Mapping[str, Any]:
     if isinstance(value, Mapping):
         return value
@@ -45,6 +51,11 @@ def as_mapping(value: Any) -> Mapping[str, Any]:
     raise TypeError(f"Unsupported layout result type: {type(value).__name__}")
 
 
+## @brief extract_regions Extracts labels, confidence scores, and boxes from model output.
+## @param payload PaddleOCR prediction result mapping.
+## @return A list of (label, score, [x1, y1, x2, y2]) tuples.
+## @details Checks the LayoutDetection result fields first, then compatible layout fields
+##          used by other PaddleOCR result wrappers.
 def extract_regions(payload: Mapping[str, Any]) -> list[tuple[str, float, list[float]]]:
     if isinstance(payload.get("res"), Mapping):
         payload = payload["res"]
@@ -69,6 +80,9 @@ def extract_regions(payload: Mapping[str, Any]) -> list[tuple[str, float, list[f
     return regions
 
 
+## @brief clean_field Removes line and tab characters from a protocol field.
+## @param value Text field to sanitize before writing to stdout.
+## @return The sanitized single-line field value.
 def clean_field(value: str) -> str:
     return value.replace("\t", " ").replace("\r", " ").replace("\n", " ")
 
@@ -78,6 +92,8 @@ def main() -> int:
     os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(args.model_cache.expanduser().resolve()))
     protocol_out = sys.stdout
     try:
+        # Set the cache before importing PaddleOCR, then keep one model instance
+        # alive for the full request loop to avoid per-iteration initialization.
         with contextlib.redirect_stdout(sys.stderr):
             from paddleocr import LayoutDetection
             detector = LayoutDetection(
@@ -90,6 +106,8 @@ def main() -> int:
         return 1
     protocol_out.write("READY\n")
     protocol_out.flush()
+    # Each input line is one image path. Paddle logs go to stderr so stdout stays
+    # a deterministic response channel for the C++ pipe reader.
     for line in sys.stdin:
         image_path = line.rstrip("\r\n")
         if image_path == "QUIT":

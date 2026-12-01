@@ -30,11 +30,21 @@ DEFAULT_LAYOUT_CONFIDENCE = 0.44
 DEFAULT_OVERLAP_THRESHOLD = 0.8
 
 
+## @brief output_token Sanitizes a model name for use in output filenames.
+## @param value Model name to convert.
+## @return A filename-safe token containing alphanumeric characters, hyphens,
+##         underscores, and periods.
 def output_token(value: str) -> str:
     """Make model names safe to use in output filenames."""
     return "".join(char if char.isalnum() or char in "-_." else "_" for char in value)
 
 
+## @brief output_paths Builds the report, preview, and iteration-debug paths.
+## @param image_path Input image whose directory and stem anchor all outputs.
+## @param model Layout model name used in the output suffix.
+## @param threshold Confidence threshold included in the output suffix.
+## @param merge_bboxes Box-merging mode included in the output suffix.
+## @return A tuple of JSON report path, preview path, and debug directory path.
 def output_paths(image_path: Path, model: str, threshold: float,
                  merge_bboxes: str) -> tuple[Path, Path, Path]:
     stem = image_path.stem
@@ -46,6 +56,8 @@ def output_paths(image_path: Path, model: str, threshold: float,
     )
 
 
+## @brief parse_args Parses command-line options for the layout-analysis demo.
+## @return An argparse namespace containing model, device, threshold, and input settings.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT,
@@ -72,6 +84,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+## @brief result_as_mapping Converts a PaddleOCR prediction wrapper to a mapping.
+## @param result PaddleOCR mapping, wrapper, or JSON-encoded result.
+## @return A mapping containing the prediction payload.
+## @throws TypeError If the result cannot be converted to a mapping.
 def result_as_mapping(result: Any) -> Mapping[str, Any]:
     """Convert PaddleOCR's prediction result wrapper to a plain mapping."""
     if isinstance(result, Mapping):
@@ -94,6 +110,11 @@ def result_as_mapping(result: Any) -> Mapping[str, Any]:
     raise TypeError(f"Unsupported layout result type: {type(result).__name__}")
 
 
+## @brief extract_regions Extracts layout labels, boxes, and confidence scores.
+## @param payload PaddleOCR prediction payload.
+## @return Region dictionaries with type, integer bbox, and confidence fields.
+## @details Checks the current LayoutDetection result fields, then compatible fields
+##          emitted by related PaddleOCR layout pipelines.
 def extract_regions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Extract coarse layout boxes from PaddleOCR layout-detection output."""
     if isinstance(payload.get("res"), Mapping):
@@ -130,6 +151,10 @@ def extract_regions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return regions
 
 
+## @brief overlap_over_previous_area Computes overlap normalized by the old box area.
+## @param new_bbox Candidate box found in the current iteration.
+## @param old_bbox Box accepted in the preceding iteration.
+## @return Intersection area divided by old-box area, or zero when the old box is empty.
 def overlap_over_previous_area(new_bbox: list[int], old_bbox: list[int]) -> float:
     """Return intersection(new, old) divided by the previous box's area."""
     new_x1, new_y1, new_x2, new_y2 = new_bbox

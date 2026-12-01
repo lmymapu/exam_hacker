@@ -25,6 +25,11 @@
 namespace exam_hacker::layout {
 namespace fs = std::filesystem;
 namespace {
+/**
+ * @brief jsonString Escapes a string for safe insertion into a JSON document.
+ * @param value Source text to encode.
+ * @return A quoted JSON string with control characters escaped.
+ */
 std::string jsonString(const std::string& value) {
     std::ostringstream out;
     out << '"';
@@ -45,34 +50,77 @@ std::string jsonString(const std::string& value) {
     out << '"';
     return out.str();
 }
+/**
+ * @brief token Replaces filename-unsafe characters with underscores.
+ * @param s Model or region label to make safe for an output filename.
+ * @return A filename-safe version of the input token.
+ */
 std::string token(std::string s) {
     for (char& c : s) if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.') c = '_';
     return s;
 }
+/**
+ * @brief number Formats a finite floating-point value for JSON output.
+ * @param n Value to format.
+ * @return A compact decimal representation, or zero when n is not finite.
+ */
 std::string number(double n) {
     if (!std::isfinite(n)) return "0";
     std::ostringstream out; out << std::setprecision(10) << n; return out.str();
 }
+/**
+ * @brief bboxJson Serializes a rectangle as left, top, right, and bottom coordinates.
+ * @param r Rectangle whose edges are serialized.
+ * @return A four-element JSON array.
+ */
 std::string bboxJson(const cv::Rect& r) {
     return "[" + std::to_string(r.x) + ", " + std::to_string(r.y) + ", " +
            std::to_string(r.x + r.width) + ", " + std::to_string(r.y + r.height) + "]";
 }
+/**
+ * @brief regionJson Serializes one accepted layout region and its metadata.
+ * @param r Region to serialize, including its globally unique index.
+ * @return A JSON object containing the index, type, box, confidence, and iteration.
+ */
 std::string regionJson(const LayoutRegion& r) {
     return "{\"index\": " + std::to_string(r.index) + ", \"type\": " + jsonString(r.type) + ", \"bbox\": " + bboxJson(r.bbox) +
            ", \"confidence\": " + number(r.confidence) + ", \"iteration\": " + std::to_string(r.iteration) + "}";
 }
+/**
+ * @brief writeRegions Writes a JSON array's region objects to a stream.
+ * @param out Destination stream.
+ * @param regions Regions to serialize, in their current order.
+ * @param indent Prefix written before each object.
+ * @return None; data is appended to out.
+ */
 void writeRegions(std::ostream& out, const std::vector<LayoutRegion>& regions, const char* indent) {
     for (std::size_t i = 0; i < regions.size(); ++i)
         out << indent << regionJson(regions[i]) << (i + 1 == regions.size() ? "\n" : ",\n");
 }
+/**
+ * @brief intersectionOverArea Measures a new box's overlap relative to an old box.
+ * @param newer Candidate box from the current inference pass.
+ * @param old Box accepted in the preceding pass.
+ * @return Intersection area divided by old-box area, or zero for an empty old box.
+ */
 double intersectionOverArea(const cv::Rect& newer, const cv::Rect& old) {
     const double area = static_cast<double>(old.width) * old.height;
     if (area <= 0.0) return 0.0;
     return static_cast<double>((newer & old).area()) / area;
 }
+/**
+ * @brief iterationStem Creates a zero-padded name for one debug iteration.
+ * @param i One-based iteration number.
+ * @return A name such as iteration_01.
+ */
 std::string iterationStem(int i) {
     std::ostringstream out; out << "iteration_" << std::setw(2) << std::setfill('0') << i; return out.str();
 }
+/**
+ * @brief regionFilename Builds the required PNG filename for a predicted region.
+ * @param region Accepted region whose type, iteration, index, and coordinates are encoded.
+ * @return A sanitized region filename ending in .png.
+ */
 std::string regionFilename(const LayoutRegion& region) {
     const int x1 = region.bbox.x;
     const int y1 = region.bbox.y;
@@ -82,6 +130,12 @@ std::string regionFilename(const LayoutRegion& region) {
            "_index=" + std::to_string(region.index) + "_bbox=" + std::to_string(x1) + "-" +
            std::to_string(y1) + "-" + std::to_string(x2) + "-" + std::to_string(y2) + ".png";
 }
+/**
+ * @brief requireWrite Creates the parent directory for a requested output path.
+ * @param path Output path whose parent must exist.
+ * @param what Human-readable description used in an error message.
+ * @return None; throws when the required directory cannot be created.
+ */
 void requireWrite(const fs::path& path, const std::string& what) {
     if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
     if (!path.empty() && !fs::exists(path.parent_path().empty() ? fs::path(".") : path.parent_path()))
@@ -91,6 +145,11 @@ void requireWrite(const fs::path& path, const std::string& what) {
 
 class LayoutAnalysis::PythonWorker {
 public:
+    /**
+     * @brief PythonWorker::PythonWorker Starts Python and waits for model initialization.
+     * @param options Configuration passed to the worker before importing PaddleOCR.
+     * @return None; construction throws if the worker fails to become ready.
+     */
     explicit PythonWorker(const LayoutAnalysisOptions& options) {
         if (options.pythonExecutable.empty()) throw std::invalid_argument("Python executable is empty");
         if (options.workerScript.empty() || !fs::is_regular_file(options.workerScript))
@@ -120,7 +179,19 @@ public:
         const std::string startup = readLine();
         if (startup != "READY") { stop(); throw std::runtime_error("PaddleOCR worker failed to initialize: " + startup); }
     }
+
+    /**
+     * @brief PythonWorker::~PythonWorker Requests worker shutdown and reaps the child.
+     * @return None.
+     */
     ~PythonWorker() { stop(); }
+
+    /**
+     * @brief PythonWorker::predict Requests layout inference for one image file.
+     * @param image Input image path sent to the already initialized model.
+     * @param hasResult Output flag set when the worker returned a prediction object.
+     * @return Tuples containing each label, confidence, and floating-point box.
+     */
     std::vector<std::tuple<std::string, double, std::array<double, 4>>> predict(const fs::path& image, bool& hasResult) const {
         const std::string path = fs::absolute(image).string();
         if (path.find_first_of("\r\n") != std::string::npos) throw std::runtime_error("Image path cannot contain newline characters");
@@ -155,6 +226,10 @@ public:
         return regions;
     }
 private:
+    /**
+     * @brief PythonWorker::readLine Reads one newline-terminated worker response.
+     * @return The response text without its line terminator.
+     */
     std::string readLine() const {
         std::string line;
         int c;
@@ -163,11 +238,21 @@ private:
         if (!line.empty() && line.back() == '\r') line.pop_back();
         return line;
     }
+
+    /**
+     * @brief PythonWorker::childStatus Checks whether the worker process has exited.
+     * @return The child's exit code when available, otherwise -1.
+     */
     int childStatus() const {
         int status = 0;
         if (pid_ > 0 && waitpid(pid_, &status, WNOHANG) == pid_) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         return -1;
     }
+
+    /**
+     * @brief PythonWorker::stop Sends the shutdown command and closes worker streams.
+     * @return None; cleanup is best-effort and does not throw.
+     */
     void stop() noexcept {
         if (input_) { std::fputs("QUIT\n", input_); std::fflush(input_); std::fclose(input_); input_ = nullptr; }
         if (output_) { std::fclose(output_); output_ = nullptr; }
@@ -178,6 +263,11 @@ private:
     mutable FILE* output_ = nullptr;
 };
 
+/**
+ * @brief LayoutAnalysis::LayoutAnalysis(LayoutAnalysisOptions) Validates options and starts the Python worker.
+ * @param options Requested model, threshold, device, and iteration settings.
+ * @return None; invalid options or worker startup failures raise an exception.
+ */
 LayoutAnalysis::LayoutAnalysis(LayoutAnalysisOptions options) : options_(std::move(options)) {
     if (options_.pythonExecutable.empty()) options_.pythonExecutable = LAYOUT_ANALYSIS_PYTHON_EXECUTABLE;
     if (options_.workerScript.empty()) options_.workerScript = LAYOUT_ANALYSIS_WORKER_SCRIPT;
@@ -187,10 +277,29 @@ LayoutAnalysis::LayoutAnalysis(LayoutAnalysisOptions options) : options_(std::mo
     if (options_.mergeBboxes != "small" && options_.mergeBboxes != "large" && options_.mergeBboxes != "union") throw std::invalid_argument("mergeBboxes must be small, large, or union");
     worker_ = std::make_unique<PythonWorker>(options_);
 }
+/**
+ * @brief LayoutAnalysis::~LayoutAnalysis() Releases the owned inference worker.
+ * @return None.
+ */
 LayoutAnalysis::~LayoutAnalysis() = default;
+/**
+ * @brief LayoutAnalysis::LayoutAnalysis(LayoutAnalysis&&) Move-constructs an analyzer.
+ * @param other Analyzer whose options and worker ownership are transferred.
+ * @return The newly constructed analyzer.
+ */
 LayoutAnalysis::LayoutAnalysis(LayoutAnalysis&&) noexcept = default;
+/**
+ * @brief LayoutAnalysis::operator=(LayoutAnalysis&&) Move-assigns an analyzer.
+ * @param other Analyzer whose options and worker ownership are transferred.
+ * @return A reference to this analyzer.
+ */
 LayoutAnalysis& LayoutAnalysis::operator=(LayoutAnalysis&&) noexcept = default;
 
+/**
+ * @brief LayoutAnalysis::analyze(const fs::path&) Runs iterative layout detection and writes artifacts.
+ * @param input Path to the source image.
+ * @return Result metadata, including report and preview paths plus detected regions.
+ */
 LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
     const fs::path imagePath = fs::absolute(input);
     cv::Mat original = cv::imread(imagePath.string(), cv::IMREAD_COLOR);
@@ -208,6 +317,10 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
     cv::Mat working = original.clone();
     std::vector<LayoutRegion> previous;
 
+    // Each pass predicts from the current working image, then compares candidates
+    // only with boxes accepted in the immediately preceding pass. Accepted areas
+    // are painted white before the next pass so the detector can reveal regions
+    // that were obscured by larger detections.
     for (int iteration = 1; iteration <= options_.iterationNum; ++iteration) {
         const std::string stem = iterationStem(iteration);
         const fs::path inputDebug = result.iterationDebugDirectory / (stem + "_input.png");
@@ -238,6 +351,9 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
             LayoutRegion region{label, cv::Rect(left, top, std::max(0, right-left), std::max(0, bottom-top)), score, iteration};
             if (right < left || bottom < top) { candidates.push_back({region, false, "invalid_bbox", 0.0, {}}); continue; }
             double maxOverlap = 0.0; cv::Rect overlapBox;
+            // The overlap ratio uses the old box as its denominator. This keeps
+            // a new large box from being rejected merely because it contains an
+            // earlier, smaller detection.
             for (const auto& old : previous) {
                 const double overlap = intersectionOverArea(region.bbox, old.bbox);
                 if (overlap > maxOverlap) { maxOverlap = overlap; overlapBox = old.bbox; }
@@ -286,6 +402,8 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
            << ",\n  \"iterations_run\": " << result.iterationsRun << ",\n  \"iteration_debug_dir\": " << jsonString(result.iterationDebugDirectory.string()) << ",\n  \"regions\": [\n";
     writeRegions(report, result.regions, "    "); report << "  ]\n}\n";
 
+    // Crop from the original image, not the progressively masked working copy,
+    // so every exported region retains its source pixels.
     for (const auto& region : result.regions) {
         const cv::Rect cropBounds = region.bbox & cv::Rect(0, 0, original.cols, original.rows);
         if (cropBounds.empty()) continue;
@@ -301,6 +419,7 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
     for (std::size_t i=0; i<result.regions.size(); ++i) {
         const auto& r = result.regions[i]; const cv::Scalar color=palette[i%palette.size()];
         cv::rectangle(preview, r.bbox, color, thickness);
+        // The small local formatter keeps confidence labels consistent in the preview.
         const std::string label=r.type+" "+[&]{std::ostringstream x;x<<std::fixed<<std::setprecision(2)<<r.confidence;return x.str();}();
         int baseline=0; const cv::Size size=cv::getTextSize(label,cv::FONT_HERSHEY_SIMPLEX,scale,thickness,&baseline);
         cv::Rect bg(r.bbox.x, std::max(0,r.bbox.y-size.height-baseline), size.width, size.height+baseline);

@@ -8,6 +8,11 @@ using exam_hacker::layout::LayoutAnalysis;
 using exam_hacker::layout::LayoutAnalysisOptions;
 
 namespace {
+/**
+ * @brief usage Prints the command-line syntax and supported options.
+ * @param program Executable name shown in the usage line.
+ * @return None; usage text is written to standard error.
+ */
 void usage(const char* program) {
     std::cerr << "Usage: " << program << " <input-image> [options]\n"
               << "  --device cpu|gpu:0       Paddle device (default gpu:0)\n"
@@ -28,6 +33,11 @@ int main(int argc, char** argv) {
         LayoutAnalysisOptions options;
         for (int i=2; i<argc; ++i) {
             const std::string arg=argv[i];
+            /**
+             * @brief value Reads the next command-line token as an option value.
+             * @param name Option name used when reporting a missing value.
+             * @return The next argv entry, advancing the parser index.
+             */
             auto value=[&](const char* name)->std::string {
                 if (i+1>=argc) throw std::invalid_argument(std::string(name)+" requires a value");
                 return argv[++i];

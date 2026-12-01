@@ -37,12 +37,53 @@ struct LayoutAnalysisResult {
 /** Persistent PaddleOCR worker plus native iterative layout processing. */
 class LayoutAnalysis {
 public:
+    /**
+     * @brief LayoutAnalysis::LayoutAnalysis(LayoutAnalysisOptions) Starts the persistent PaddleOCR worker.
+     * @param options Model, device, filtering, and worker configuration.
+     * @return None; construction throws if the worker cannot be initialized.
+     */
     explicit LayoutAnalysis(LayoutAnalysisOptions options = {});
+
+    /**
+     * @brief LayoutAnalysis::~LayoutAnalysis() Stops the persistent Python worker.
+     * @return None.
+     */
     ~LayoutAnalysis();
+
+    /**
+     * @brief LayoutAnalysis::LayoutAnalysis(const LayoutAnalysis&) Disables copying of worker ownership.
+     * @param other Source instance that would otherwise be copied.
+     * @return None; copying is unavailable.
+     */
     LayoutAnalysis(const LayoutAnalysis&) = delete;
+
+    /**
+     * @brief LayoutAnalysis::operator=(const LayoutAnalysis&) Disables copy assignment of worker ownership.
+     * @param other Source instance that would otherwise be assigned.
+     * @return A reference to this instance; the operation is unavailable.
+     */
     LayoutAnalysis& operator=(const LayoutAnalysis&) = delete;
+
+    /**
+     * @brief LayoutAnalysis::LayoutAnalysis(LayoutAnalysis&&) Transfers ownership from another instance.
+     * @param other Instance whose worker and configuration are moved.
+     * @return A newly constructed LayoutAnalysis instance.
+     */
     LayoutAnalysis(LayoutAnalysis&&) noexcept;
+
+    /**
+     * @brief LayoutAnalysis::operator=(LayoutAnalysis&&) Transfers ownership from another instance.
+     * @param other Instance whose worker and configuration are moved.
+     * @return A reference to this instance.
+     */
     LayoutAnalysis& operator=(LayoutAnalysis&&) noexcept;
+
+    /**
+     * @brief LayoutAnalysis::analyze(const std::filesystem::path&) Detects and saves layout regions for an image.
+     * @param inputImage Path to the source image to analyze.
+     * @return Paths and metadata for the generated report, preview, debug images,
+     *         and accepted regions.
+     */
     LayoutAnalysisResult analyze(const std::filesystem::path& inputImage) const;
 private:
     class PythonWorker;
