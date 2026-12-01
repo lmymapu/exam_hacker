@@ -12,6 +12,7 @@ struct LayoutRegion {
     cv::Rect bbox; // left, top, width, height
     double confidence = 0.0;
     int iteration = 0;
+    std::size_t index = 0;
 };
 struct LayoutAnalysisOptions {
     std::string pythonExecutable;

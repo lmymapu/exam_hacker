@@ -58,7 +58,7 @@ std::string bboxJson(const cv::Rect& r) {
            std::to_string(r.x + r.width) + ", " + std::to_string(r.y + r.height) + "]";
 }
 std::string regionJson(const LayoutRegion& r) {
-    return "{\"type\": " + jsonString(r.type) + ", \"bbox\": " + bboxJson(r.bbox) +
+    return "{\"index\": " + std::to_string(r.index) + ", \"type\": " + jsonString(r.type) + ", \"bbox\": " + bboxJson(r.bbox) +
            ", \"confidence\": " + number(r.confidence) + ", \"iteration\": " + std::to_string(r.iteration) + "}";
 }
 void writeRegions(std::ostream& out, const std::vector<LayoutRegion>& regions, const char* indent) {
@@ -72,6 +72,15 @@ double intersectionOverArea(const cv::Rect& newer, const cv::Rect& old) {
 }
 std::string iterationStem(int i) {
     std::ostringstream out; out << "iteration_" << std::setw(2) << std::setfill('0') << i; return out.str();
+}
+std::string regionFilename(const LayoutRegion& region) {
+    const int x1 = region.bbox.x;
+    const int y1 = region.bbox.y;
+    const int x2 = x1 + region.bbox.width;
+    const int y2 = y1 + region.bbox.height;
+    return "region_" + token(region.type) + "_iter=" + std::to_string(region.iteration) +
+           "_index=" + std::to_string(region.index) + "_bbox=" + std::to_string(x1) + "-" +
+           std::to_string(y1) + "-" + std::to_string(x2) + "-" + std::to_string(y2) + ".png";
 }
 void requireWrite(const fs::path& path, const std::string& what) {
     if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
@@ -187,7 +196,9 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
     cv::Mat original = cv::imread(imagePath.string(), cv::IMREAD_COLOR);
     if (original.empty()) throw std::runtime_error("Could not read input image: " + imagePath.string());
     const std::string suffix = token(options_.model) + "_" + number(options_.layoutConfidence) + "_" + options_.mergeBboxes;
-    const fs::path base = imagePath.parent_path() / imagePath.stem();
+    const fs::path outDirectory = imagePath.parent_path() / "out";
+    fs::create_directories(outDirectory);
+    const fs::path base = outDirectory / imagePath.stem();
     LayoutAnalysisResult result;
     result.inputImage = imagePath;
     result.jsonReport = base.string() + "_out_" + suffix + ".json";
@@ -232,7 +243,11 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
                 if (overlap > maxOverlap) { maxOverlap = overlap; overlapBox = old.bbox; }
             }
             if (maxOverlap > options_.overlapThreshold) candidates.push_back({region, false, "overlaps_previous_iteration_box", maxOverlap, overlapBox});
-            else { newlyFound.push_back(region); candidates.push_back({region, true, "new_box", maxOverlap, {}}); }
+            else {
+                region.index = result.regions.size() + newlyFound.size() + 1;
+                newlyFound.push_back(region);
+                candidates.push_back({region, true, "new_box", maxOverlap, {}});
+            }
         }
         cv::Mat candidateImage = working.clone();
         for (const auto& c : candidates) {
@@ -249,6 +264,7 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
             summary << "    {\"type\": " << jsonString(c.region.type) << ", \"bbox\": " << bboxJson(c.region.bbox)
                     << ", \"confidence\": " << number(c.region.confidence) << ", \"iteration\": " << iteration
                     << ", \"accepted\": " << (c.accepted ? "true" : "false") << ", \"reason\": " << jsonString(c.reason);
+            if (c.accepted) summary << ", \"index\": " << c.region.index;
             if (c.accepted) summary << ", \"max_overlap_ratio\": " << number(c.overlap);
             else if (c.reason == "overlaps_previous_iteration_box") summary << ", \"overlap_ratio\": " << number(c.overlap) << ", \"previous_bbox\": " << bboxJson(c.previousBox);
             summary << "}" << (i+1==candidates.size() ? "\n" : ",\n");
@@ -269,6 +285,14 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
            << ",\n  \"merge_bboxes\": " << jsonString(options_.mergeBboxes) << ",\n  \"iteration_num\": " << options_.iterationNum
            << ",\n  \"iterations_run\": " << result.iterationsRun << ",\n  \"iteration_debug_dir\": " << jsonString(result.iterationDebugDirectory.string()) << ",\n  \"regions\": [\n";
     writeRegions(report, result.regions, "    "); report << "  ]\n}\n";
+
+    for (const auto& region : result.regions) {
+        const cv::Rect cropBounds = region.bbox & cv::Rect(0, 0, original.cols, original.rows);
+        if (cropBounds.empty()) continue;
+        const fs::path cropPath = outDirectory / regionFilename(region);
+        if (!cv::imwrite(cropPath.string(), original(cropBounds)))
+            throw std::runtime_error("Could not save predicted region image: " + cropPath.string());
+    }
 
     cv::Mat preview = original.clone();
     const std::array<cv::Scalar,4> palette{cv::Scalar(255,144,30),cv::Scalar(60,20,220),cv::Scalar(34,139,34),cv::Scalar(0,140,255)};
