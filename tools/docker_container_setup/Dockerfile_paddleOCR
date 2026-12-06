@@ -2,12 +2,23 @@ FROM nvidia/cuda:12.3.2-cudnn9-devel-ubuntu22.04
  
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Europe/Berlin
+ENV PADDLE_PDX_CACHE_HOME=/workspace/proj/AI_models/.paddleocr \
+    HF_HOME=/workspace/proj/AI_models/.huggingface \
+    TORCH_HOME=/workspace/proj/AI_models/.torch \
+    EXAM_HANDWRITING_MODEL_DIR=/workspace/proj/AI_models/handwriting_seg \
+    HANDWRITING_SEG_VENV=/opt/handwriting-seg-venv \
+    HANDWRITING_SEG_PYTHON=/opt/handwriting-seg-venv/bin/python
 
 # OpenCV needs to be compiled against this image's CUDA toolkit; the Ubuntu
 # and PyPI OpenCV packages are CPU-only. Override for deployment GPUs, e.g.
 # --build-arg OPENCV_CUDA_ARCH_BIN="8.6;8.9".
 ARG OPENCV_VERSION=4.10.0
 ARG OPENCV_CUDA_ARCH_BIN="7.5;8.0;8.6;8.9;9.0"
+
+# PyTorch CUDA wheels bundle their CUDA runtime; the host driver must support it.
+ARG PYTORCH_CUDA_INDEX_URL=https://download.pytorch.org/whl/cu126
+ARG PYTORCH_VERSION=2.6.0
+ARG TORCHVISION_VERSION=0.21.0
  
 # ---------------------------------------------------------------------------
 # 1. System dependencies
@@ -64,46 +75,53 @@ RUN pip3 install --no-cache-dir "numpy<2" && \
     rm -rf /tmp/opencv /tmp/opencv_contrib
 
 # ---------------------------------------------------------------------------
-# 3. Python AI stack — PaddlePaddle 3.x (replaces old 2.x paddlepaddle-gpu)
+# 3. Python AI stack — PaddlePaddle + PaddleOCR
 #
-#    WHY cu118 wheel on CUDA 12.3?
-#    Paddle does not publish a cu123-specific wheel. The cu118 build links
-#    against CUDA runtime libs that ship inside the wheel itself (via
-#    bundled .so files), so it runs correctly on any CUDA 12.x host driver.
-#    This is the officially recommended approach for CUDA 12.x users.
+#    PaddleX OCR extras require the opencv-contrib-python distribution. Keep
+#    that package installed so PaddleX dependency checks pass. The native
+#    OpenCV CUDA libraries built above remain available to C++ code; Python
+#    cv2 uses the matching PaddleX wheel (CPU build).
 #
-#    WHY paddleocr[doc-parser]?
-#    The [doc-parser] extra pulls in PP-StructureV3 dependencies (layout
-#    analysis, table recognition) needed for distinguishing printed vs
-#    handwritten regions — core to this project's region classifier.
-#
-#    WHY a separate index URL (-i flag)?
-#    PaddlePaddle GPU wheels are not on PyPI. They are hosted on Paddle's
-#    own package server. The -i flag points pip to that server for the
-#    paddlepaddle-gpu install only; all other packages still come from PyPI.
+#    PaddlePaddle GPU wheels are hosted on Paddle's package index.
 # ---------------------------------------------------------------------------
 RUN pip3 install --upgrade pip && \
     pip3 install \
         paddlepaddle-gpu==3.0.0 \
         -i https://www.paddlepaddle.org.cn/packages/stable/cu118/ && \
     pip3 install \
-        "paddleocr[doc-parser]" \
+        "paddleocr[doc-parser]==3.7.0" \
+        "paddlex[ocr]==3.7.2" \
         pillow && \
     pip3 uninstall -y \
-        opencv-python opencv-python-headless \
-        opencv-contrib-python opencv-contrib-python-headless
+        opencv-python opencv-python-headless opencv-contrib-python-headless
+
+# ---------------------------------------------------------------------------
+# 4. Handwriting segmentation training/inference environment
+#    Keep PyTorch separate from PaddlePaddle to avoid framework dependency
+#    conflicts. The U-Net checkpoint is trained on project annotations later;
+#    no generic pretrained model can classify these exam marks out of the box.
+# ---------------------------------------------------------------------------
+RUN python3 -m venv ${HANDWRITING_SEG_VENV} && \
+    ${HANDWRITING_SEG_PYTHON} -m pip install --upgrade pip && \
+    ${HANDWRITING_SEG_PYTHON} -m pip install \
+        "torch==${PYTORCH_VERSION}" \
+        "torchvision==${TORCHVISION_VERSION}" \
+        --index-url ${PYTORCH_CUDA_INDEX_URL} && \
+    ${HANDWRITING_SEG_PYTHON} -m pip install \
+        "segmentation-models-pytorch==0.6.0"
  
 # ---------------------------------------------------------------------------
-# 4. Workspace
+# 5. Workspace
 #    /workspace is bind-mounted to $HOME on the host at container run-time
 #    (see run_exam_extractor.sh). We set it as WORKDIR so any docker exec
 #    session drops straight into the project root.
 #
 #    NOTE — model caching:
-#    PaddleOCR downloads models to ~/.paddleocr/ on first use. Because
-#    $HOME on the host is mounted to /workspace, the cache lands on the
-#    host filesystem and persists across container restarts and recreation.
-#    Run scripts/download_models.py once after first container start to
-#    pre-populate the cache while you still have internet access.
+#    PaddleOCR model cache is /workspace/proj/AI_models/.paddleocr.
+#    Hugging Face encoder weights use /workspace/proj/AI_models/.huggingface;
+#    Torch Hub cache uses /workspace/proj/AI_models/.torch, and the
+#    project's trained handwriting checkpoint belongs in
+#    /workspace/proj/AI_models/handwriting_seg. These paths are on the
+#    bind-mounted workspace and persist across container recreation.
 # ---------------------------------------------------------------------------
 WORKDIR /workspace
