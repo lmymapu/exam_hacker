@@ -312,6 +312,7 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
     result.inputImage = imagePath;
     result.jsonReport = base.string() + "_out_" + suffix + ".json";
     result.previewImage = base.string() + "_preview_" + suffix + ".png";
+    result.finalMaskedImage = outDirectory / (imagePath.stem().string() + "_masked.png");
     result.iterationDebugDirectory = base.string() + "_iteration_" + suffix;
     fs::create_directories(result.iterationDebugDirectory);
     cv::Mat working = original.clone();
@@ -393,13 +394,19 @@ LayoutAnalysisResult LayoutAnalysis::analyze(const fs::path& input) const {
         if (!cv::imwrite(maskedDebug.string(), working)) throw std::runtime_error("Could not save " + maskedDebug.string());
     }
 
+    // The working image after the final pass is identical to that pass's
+    // iteration_NN_masked.png, whether iteration stopped early or hit its limit.
+    if (!cv::imwrite(result.finalMaskedImage.string(), working))
+        throw std::runtime_error("Could not save final masked image: " + result.finalMaskedImage.string());
+
     requireWrite(result.jsonReport, "layout report");
     std::ofstream report(result.jsonReport);
     if (!report) throw std::runtime_error("Could not create " + result.jsonReport.string());
     report << "{\n  \"image\": " << jsonString(imagePath.string()) << ",\n  \"model\": " << jsonString(options_.model)
            << ",\n  \"layout_confidence\": " << number(options_.layoutConfidence) << ",\n  \"overlap_threshold\": " << number(options_.overlapThreshold)
            << ",\n  \"merge_bboxes\": " << jsonString(options_.mergeBboxes) << ",\n  \"iteration_num\": " << options_.iterationNum
-           << ",\n  \"iterations_run\": " << result.iterationsRun << ",\n  \"iteration_debug_dir\": " << jsonString(result.iterationDebugDirectory.string()) << ",\n  \"regions\": [\n";
+           << ",\n  \"iterations_run\": " << result.iterationsRun << ",\n  \"iteration_debug_dir\": " << jsonString(result.iterationDebugDirectory.string())
+           << ",\n  \"final_masked_image\": " << jsonString(result.finalMaskedImage.string()) << ",\n  \"regions\": [\n";
     writeRegions(report, result.regions, "    "); report << "  ]\n}\n";
 
     // Crop from the original image, not the progressively masked working copy,

@@ -29,6 +29,7 @@ struct LayoutAnalysisResult {
     std::filesystem::path inputImage;
     std::filesystem::path jsonReport;
     std::filesystem::path previewImage;
+    std::filesystem::path finalMaskedImage;
     std::filesystem::path iterationDebugDirectory;
     std::vector<LayoutRegion> regions;
     int iterationsRun = 0;
@@ -81,8 +82,8 @@ public:
     /**
      * @brief LayoutAnalysis::analyze(const std::filesystem::path&) Detects and saves layout regions for an image.
      * @param inputImage Path to the source image to analyze.
-     * @return Paths and metadata for the generated report, preview, debug images,
-     *         and accepted regions.
+     * @return Paths and metadata for the generated report, preview, final masked
+     *         image, debug images, and accepted regions.
      */
     LayoutAnalysisResult analyze(const std::filesystem::path& inputImage) const;
 private:

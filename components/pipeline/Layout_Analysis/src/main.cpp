@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
                   << "Iterations run: " << result.iterationsRun << "\n"
                   << "Iteration debug files: " << result.iterationDebugDirectory << "\n"
                   << "JSON: " << result.jsonReport << "\n"
+                  << "Final masked image: " << result.finalMaskedImage << "\n"
                   << "Preview: " << result.previewImage << "\n";
         for (const auto& region:result.regions)
             std::cout << region.type << " iteration=" << region.iteration << " bbox=["
